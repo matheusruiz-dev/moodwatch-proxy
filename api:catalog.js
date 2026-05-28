@@ -1,65 +1,43 @@
-// api/catalog.js — Vercel Edge Function
+// api/catalog.js — Vercel Serverless Function
 // Proxies requests to api.movieofthenight.com to avoid CORS in the browser.
-// Deploy: push this file to a Vercel project. The function is available at
-//   https://<your-project>.vercel.app/api/catalog
-
-export const config = { runtime: "edge" };
 
 const MOTN_API_KEY = "motn-key-v4-H3ukognZkjqLlM7eawicuXpYtNzA5JuG";
 const MOTN_BASE    = "https://api.movieofthenight.com/v4";
 
-// Allowed origins — add your own domain if needed
-const ALLOWED_ORIGINS = ["https://claude.ai", "http://localhost:3000"];
-
-export default async function handler(req) {
-  const origin = req.headers.get("origin") || "";
-  const corsOrigin = ALLOWED_ORIGINS.includes(origin) ? origin : ALLOWED_ORIGINS[0];
+module.exports = async function handler(req, res) {
+  // CORS headers — allow requests from any origin (including claude.ai)
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  res.setHeader("Access-Control-Allow-Methods", "GET, OPTIONS");
+  res.setHeader("Access-Control-Allow-Headers", "Content-Type");
 
   // Handle preflight
   if (req.method === "OPTIONS") {
-    return new Response(null, {
-      status: 204,
-      headers: corsHeaders(corsOrigin),
-    });
+    return res.status(204).end();
   }
 
   if (req.method !== "GET") {
-    return json({ error: "Method not allowed" }, 405, corsOrigin);
+    return res.status(405).json({ error: "Method not allowed" });
   }
 
-  // Forward all query params to MOTN
-  const { searchParams } = new URL(req.url);
-  const upstream = `${MOTN_BASE}/shows/search/filters?${searchParams}`;
+  // Build upstream URL forwarding all query params
+  const params = new URLSearchParams(req.query);
+  const upstream = `${MOTN_BASE}/shows/search/filters?${params}`;
 
   try {
-    const res = await fetch(upstream, {
+    const response = await fetch(upstream, {
       headers: { "X-API-Key": MOTN_API_KEY },
     });
 
-    const data = await res.json();
+    const data = await response.json();
 
-    if (!res.ok) {
-      return json({ error: data }, res.status, corsOrigin);
+    if (!response.ok) {
+      return res.status(response.status).json({ error: data });
     }
 
-    return json(data, 200, corsOrigin);
+    // Cache response for 5 minutes on Vercel
+    res.setHeader("Cache-Control", "s-maxage=300");
+    return res.status(200).json(data);
   } catch (e) {
-    return json({ error: e.message }, 500, corsOrigin);
+    return res.status(500).json({ error: e.message });
   }
-}
-
-function corsHeaders(origin) {
-  return {
-    "Access-Control-Allow-Origin":  origin,
-    "Access-Control-Allow-Methods": "GET, OPTIONS",
-    "Access-Control-Allow-Headers": "Content-Type",
-    "Cache-Control": "s-maxage=300", // cache 5 min on Vercel edge
-  };
-}
-
-function json(data, status, origin) {
-  return new Response(JSON.stringify(data), {
-    status,
-    headers: { "Content-Type": "application/json", ...corsHeaders(origin) },
-  });
-}
+};
